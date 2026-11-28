@@ -71,6 +71,8 @@ All notable changes to this project will be documented in this file.
 - `plan` warns when a partition count leaves even one thread over the RAM limit, and its splitting message names the bound that sets the chunk size
 - **Merge-stage RAM** (kmtricks_tacc_benchmarks E2): a kmtricks chunk and its threads also fit the RAM of the kmtricks merge stage, `0.07 GiB + 169 KiB x min(threads, partitions) x samples`; the splitting message names it when it binds
 - **Merge RAM bound soft by default** (kmtricks_tacc_benchmarks Step 5): auto partitions are no longer raised for the `kmindex merge` of a full shard, `plan` warns instead; `--limits` key `"merge_ram": "hard"` restores the raise where jobs are killed above their RAM. The mapped share of the merge inputs is 0.96 (was 0.9)
+- **`partition_policy`** in `--limits` and the cluster file `limits:`: `"ram"` (default) keeps the fewest partitions the build RAM allows; `"threads"` sizes P as the largest power of 2 whose kmtricks stages keep every thread under the open files (P = T_max, about files / (chunk samples + 1)), never below the build RAM need
+- **`max_partition_bytes`** in `--limits` and the cluster file: raises the auto partition count until a partition file of a full shard fits (bytes or a size like `"1TB"`), at most 256
 - **`min_partitions`** in `--limits` and the cluster file `limits:`: a floor on the auto partition count (never lowers it, rounded up to a power of 2, at most 256)
 - **Open-files limit** (as in 0.7.4): also raised for kmtricks and in the scripts of `BUILD_DIR/assets/SESSION/`
 - Confirmation prompts are asked only on a terminal in the foreground; otherwise they refuse with a hint to pass `-Y`
