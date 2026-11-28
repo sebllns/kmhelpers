@@ -157,6 +157,37 @@ def max_inputs(
     return k, name
 
 
+def flat_threads(
+    n_inputs: int, limits: "MergeLimits", partitions: int, minim_size: int, threads: int
+) -> int:
+    """Most threads, at most ``merge_threads(threads, partitions)`` and a power
+    of 2 when fewer, letting one merge take all ``n_inputs`` (one pass); 0 when
+    even one thread cannot (the anonymous RAM bound does not depend on threads).
+
+    The mmaps (``T * k``) and open files (``T * (k + 1)``) of a merge grow with
+    its threads: fewer threads are preferred over a merge tree, which reads and
+    writes the whole shard once per level, while ``kmindex merge`` is bound by
+    I/O well below its threads (Logan E-M4, Vista: 3.49 TB, 64 inputs, 16
+    threads, 0.50 GB/s at about 3 cores).
+    """
+    t = merge_threads(threads, partitions)
+    try:
+        if max_inputs(limits, partitions, minim_size, t)[0] >= n_inputs:
+            return t
+        if max_inputs(limits, partitions, minim_size, 1)[0] < n_inputs:
+            return 0
+    except ValueError:
+        return 0
+    lo, hi = 1, t  # max_inputs decreases with threads: largest fitting t
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if max_inputs(limits, partitions, minim_size, mid)[0] >= n_inputs:
+            lo = mid
+        else:
+            hi = mid - 1
+    return 1 << (lo.bit_length() - 1)
+
+
 def footprint(
     input_samples: list[int],
     registered: int,

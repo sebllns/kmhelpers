@@ -14,6 +14,7 @@ from pykmhelpers.pipeline.fof import FofManager
 from pykmhelpers.pipeline.index_db import IndexDefinition
 from pykmhelpers.pipeline.index_ops.merging import (
     fit_threads,
+    flat_threads,
     footprint,
     max_inputs,
     merge_resources,
@@ -554,6 +555,19 @@ class IndexExecutor:
         threads = merge_threads(min(params.threads, merge_cpus or params.threads), partitions)
         # fewer threads in a step only loosen the mmaps and open-files bounds of k
         k, binding = max_inputs(limits, partitions, params.minim_size, threads)
+        if len(inputs) > k:
+            # one pass with fewer threads rather than a merge tree, which reads
+            # and writes the whole shard once more per level
+            flat = flat_threads(
+                len(inputs), limits, partitions, params.minim_size, threads
+            )
+            if flat:
+                logger.info(
+                    f"  └── {flat} merge thread(s) instead of {threads}: one merge of "
+                    f"{len(inputs)} inputs ({binding} limit at {threads} threads)"
+                )
+                threads = flat
+                k, binding = max_inputs(limits, partitions, params.minim_size, threads)
         steps = merge_tree(target, list(inputs), k)
         step_details: list[dict] = []
         if details is not None:
