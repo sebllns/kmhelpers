@@ -11,6 +11,7 @@ from pykmhelpers.pipeline.index_ops import merging
 from pykmhelpers.pipeline.index_ops.merging import (
     MergeLimits,
     fit_threads,
+    flat_threads,
     footprint,
     max_inputs,
     merge_partitions,
@@ -169,6 +170,28 @@ class TestMergeTree(unittest.TestCase):
             merge_tree("t", self.names(3), 1)
         with self.assertRaises(ValueError):
             merge_tree("t", [], 4)
+
+
+class TestFlatThreads(unittest.TestCase):
+    """Fewer merge threads instead of a merge tree (one pass over the shard)."""
+
+    VISTA = MergeLimits(ram=222 * 10**9, files=256000, maps=65530)
+
+    def test_all_threads_when_the_inputs_fit(self):
+        self.assertEqual(flat_threads(64, self.VISTA, 16, 10, 144), 16)
+
+    def test_fewer_threads_for_many_inputs(self):
+        # Logan D9a, g19_p0: 610 inputs at P = 128: 128 threads need 78,080
+        # mmaps; (65530 - 1000) / 610 = 105 threads fit, 64 as a power of 2
+        t = flat_threads(610, self.VISTA, 128, 10, 144)
+        self.assertEqual(t, 64)
+        self.assertGreaterEqual(max_inputs(self.VISTA, 128, 10, t)[0], 610)
+        self.assertLess(max_inputs(self.VISTA, 128, 10, 128)[0], 610)
+
+    def test_zero_when_one_thread_cannot(self):
+        small = MergeLimits(ram=10 * 2 * 4**10, files=256000, maps=65530)
+        # the anonymous RAM bound allows 10 inputs whatever the threads
+        self.assertEqual(flat_threads(11, small, 16, 10, 16), 0)
 
 
 class TestChunkComplete(unittest.TestCase):
