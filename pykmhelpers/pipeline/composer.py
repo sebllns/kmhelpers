@@ -54,6 +54,7 @@ class IndexComposer:
         no_merge=False,
         shard_size: int = 0,
         shard_budget: Optional[int] = None,
+        shard_max_samples: Optional[int] = None,
         partition_count: int = 0,
         minim_size: Optional[int] = None,
         kmer_size: Optional[int] = None,
@@ -78,6 +79,13 @@ class IndexComposer:
         # update, SHARD_BUDGET otherwise
         self.shard_size = shard_size
         self.shard_budget = shard_budget
+        # A cap on the samples of a shard, on top of the rule above (kmindex
+        # reads a sub-index in blocks of 2**20 samples, so a shard of fewer
+        # samples costs a query as much as one of 2**20). None: the layout's
+        # value on an update, 0 (no cap) otherwise
+        self.shard_max_samples = (
+            None if shard_max_samples is None else check_max_samples(shard_max_samples)
+        )
         self.partition_count = partition_count
         # None: the layout's value on an update, DEFAULT_MINIM_SIZE otherwise
         self.minim_size = minim_size
@@ -162,6 +170,7 @@ class IndexComposer:
         out_layout = None
         sessions: list[str] = []
         layout_budget = 0
+        layout_max_samples = 0
 
         if self.layout_file:
             span_base, shard_size, minim_size, spans_properties = load_layout(
@@ -171,6 +180,7 @@ class IndexComposer:
             out_layout = os.path.realpath(self.layout_file)
             sessions = load_layout_sessions(self.layout_file)
             layout_budget = load_layout_shard_budget(self.layout_file)
+            layout_max_samples = load_layout_shard_max_samples(self.layout_file)
             if self.minim_size is None:
                 # Layouts written before it was set at design: the default
                 self.minim_size = minim_size or DEFAULT_MINIM_SIZE
@@ -215,7 +225,12 @@ class IndexComposer:
             self.shard_budget, self.shard_size = layout_rule
         else:
             self.shard_budget, self.shard_size = SHARD_BUDGET, 0
-        reshard = updating and (self.shard_budget, self.shard_size) != layout_rule
+        if self.shard_max_samples is None:
+            self.shard_max_samples = layout_max_samples if updating else 0
+        reshard = updating and (
+            (self.shard_budget, self.shard_size) != layout_rule
+            or self.shard_max_samples != layout_max_samples
+        )
         shard_size = self.shard_size
 
         kmer_size = self.kmer_size or file_k or 25
@@ -427,19 +442,29 @@ class IndexComposer:
     ) -> int:
         """Samples one shard of ``span`` holds, 0 meaning unlimited.
 
-        Capped by ``shard_size`` bytes when set, else by the shard budget.
+        Capped by ``shard_size`` bytes when set, else by the shard budget,
+        then by ``shard_max_samples`` when set.
         """
         if shard_size:
-            return max_samples_for(
+            cap = max_samples_for(
                 span_manager.get_bf_size(span), shard_size, self.bitw or 0
             )
-        return budget_samples_for(span, span_base, self.shard_budget or 0)
+        else:
+            cap = budget_samples_for(span, span_base, self.shard_budget or 0)
+        limit = self.shard_max_samples or 0
+        if limit and (not cap or limit < cap):
+            return limit
+        return cap
 
     def _shard_rule(self) -> str:
         """The shard rule, for logs."""
         if self.shard_size:
-            return f"shard size: {ByteCounter.auto(self.shard_size)}"
-        return f"shard budget: {self.shard_budget or 'no limit'}"
+            rule = f"shard size: {ByteCounter.auto(self.shard_size)}"
+        else:
+            rule = f"shard budget: {self.shard_budget or 'no limit'}"
+        if self.shard_max_samples:
+            rule += f", at most {self.shard_max_samples} samples"
+        return rule
 
     def _current_shard(self, props: dict) -> dict:
         """Shard receiving the next sample: the last one, or a new one if full."""
@@ -500,6 +525,7 @@ class IndexComposer:
                 "minim_size": minim_size,
                 "bitw": self.bitw,
                 "shard_budget": self.shard_budget or 0,
+                "shard_max_samples": self.shard_max_samples or 0,
                 "sessions": list(sessions or []),
                 "map": {
                     span: {
@@ -608,6 +634,23 @@ def load_layout_shard_budget(path: str) -> int:
     if "shard_budget" in data:
         return int(data["shard_budget"] or 0)
     return int(data.get("chunk_budget") or 0) * int(data.get("shard_chunks") or 64)
+
+
+def check_max_samples(value: int) -> int:
+    """A shard sample cap: 0 (none), or a positive multiple of 8 (a row is
+    byte aligned)."""
+    if value < 0 or value % 8:
+        raise ValueError(
+            f"Shard max samples must be 0 or a positive multiple of 8, got {value}"
+        )
+    return value
+
+
+def load_layout_shard_max_samples(path: str) -> int:
+    """Shard sample cap stored in a layout, 0 when none (older layouts)."""
+    with open(path) as f:
+        data = yaml.safe_load(f).get("data", {})
+    return int(data.get("shard_max_samples") or 0)
 
 
 def load_layout_sessions(path: str) -> list[str]:

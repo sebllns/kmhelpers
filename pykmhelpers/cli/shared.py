@@ -72,8 +72,28 @@ def parse_shard_rule(
     return parse_budget(shard_budget), parse_shard_size(shard_budget_bytes)
 
 
+def parse_max_samples(value: str | None) -> int | None:
+    """``--shard-max-samples``: None when not passed, else a multiple of 8."""
+    result = parse_budget(value)
+    if result is None:
+        return None
+    if result % 8:
+        raise click.BadParameter(
+            f"Shard max samples must be 0 or a positive multiple of 8: {value}"
+        )
+    return result
+
+
 def sharding_options(f):
     """Shard rule options of `design` and `compose`."""
+    f = click.option(
+        "--shard-max-samples",
+        "shard_max_samples",
+        help="💾  Cap the samples of a shard, on top of --shard-budget (e.g., "
+        "'2**20': kmindex reads a sub-index in blocks of 2**20 samples, so a "
+        "smaller shard costs a query as much as a full block). 0 for no cap. "
+        "Recorded in the layout; passing it on an update re-shards the layout.",
+    )(f)
     f = click.option(
         "--shard-budget-bytes",
         "shard_budget_bytes",

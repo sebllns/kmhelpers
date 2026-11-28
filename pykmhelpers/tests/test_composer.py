@@ -550,3 +550,39 @@ class TestAbundanceDefinition(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestShardMaxSamples(TestComposeSharding):
+    """``shard_max_samples`` caps the samples of a shard on top of its rule."""
+
+    def test_cap_below_the_budget_wins(self):
+        budget = budget_samples_for(self.SPAN, 1.1, 2**43)
+        data = self.compose("initial", shard_budget=2**43, shard_max_samples=8)
+        self.assertEqual(data["map"][self.SPAN]["max_samples"], min(8, budget))
+        self.assertEqual(data["shard_max_samples"], 8)
+
+    def test_cap_above_the_budget_changes_nothing(self):
+        budget = budget_samples_for(self.SPAN, 1.1, 2**40)
+        data = self.compose(
+            "initial", shard_budget=2**40, shard_max_samples=budget * 8 + 8
+        )
+        self.assertEqual(data["map"][self.SPAN]["max_samples"], budget)
+
+    def test_cap_without_budget(self):
+        data = self.compose("initial", shard_budget=0, shard_max_samples=2**20)
+        self.assertEqual(data["map"][self.SPAN]["max_samples"], 2**20)
+
+    def test_update_keeps_the_cap(self):
+        self.compose("initial", shard_budget=0, shard_max_samples=16)
+        data = self.compose("upd", profile=False)
+        self.assertEqual(data["shard_max_samples"], 16)
+        self.assertEqual(data["map"][self.SPAN]["max_samples"], 16)
+
+    def test_new_cap_reshards_an_update(self):
+        self.compose("initial", shard_budget=0)
+        data = self.compose("upd", profile=False, shard_max_samples=16)
+        self.assertEqual(data["map"][self.SPAN]["max_samples"], 16)
+
+    def test_cap_must_be_a_multiple_of_8(self):
+        with self.assertRaises(ValueError):
+            IndexComposer(name="idx", shard_max_samples=12)

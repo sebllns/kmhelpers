@@ -11,6 +11,7 @@ from pykmhelpers.cli.shared import (
     confirm,
     kmer_ratio_option,
     no_copy_list_option,
+    parse_max_samples,
     parse_shard_rule,
     sharding_options,
 )
@@ -115,6 +116,7 @@ def compose(
     bitw,
     shard_budget,
     shard_budget_bytes,
+    shard_max_samples,
     no_copy_list,
     kmer_ratio,
 ):
@@ -205,6 +207,7 @@ def compose(
             minim_size=minim_size,
             bitw=bitw,
             shard_budget=shard_budget,
+            shard_max_samples=parse_max_samples(shard_max_samples),
             copy_list=not no_copy_list,
             kmer_ratio=kmer_ratio,
             # bf_max_size=bf_max_size,
