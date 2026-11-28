@@ -21,6 +21,7 @@ from pykmhelpers.pipeline.index_ops.merging import (
     shard_bytes,
 )
 from pykmhelpers.pipeline.index_ops.types import IndexOpsConfig
+from pykmhelpers.vendor import kmparams
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,9 @@ logger = logging.getLogger(__name__)
 KMTRICKS_MIN_PARTITIONS = 4
 # Ceiling of an auto-sized partition count
 AUTO_MAX_PARTITIONS = 256
+# "partition_policy" of the limits: "ram" (default), the fewest partitions the
+# build RAM allows; "threads", as many as threads fit the open files (P = T_max)
+PARTITION_POLICIES = ("ram", "threads")
 
 
 def clamp_partitions(count: int) -> int:
@@ -158,6 +162,22 @@ def resolve_partitions(
             f"  └── Auto-sized partition count {params.partitions} capped to "
             f"{AUTO_MAX_PARTITIONS}: fewer threads fit the RAM limit"
         )
+    side = "build RAM"
+    extra = json.loads(config.limits or "{}")
+    policy = extra.get("partition_policy") or "ram"
+    if policy not in PARTITION_POLICIES:
+        raise ValueError(
+            f"Unknown partition_policy '{policy}': {', '.join(PARTITION_POLICIES)}"
+        )
+    if policy == "threads":
+        # P = T_max: as many partitions as threads fit the open files of the
+        # kmtricks merge stage, never fewer than the build RAM needs
+        chunk = params.samples or chunk_samples(i, config, layout) or samples
+        by_threads = threads_partitions(
+            build_kmers(i), chunk, config.limits or "{}", config.safety_margin
+        )
+        if by_threads > partitions:
+            partitions, side = by_threads, "threads (T_max)"
 
     # The merges of the shard: a merge thread maps 1/P of the shard. Raise P for
     # them only when the job is killed on RSS ("merge_ram": "hard")
@@ -166,7 +186,6 @@ def resolve_partitions(
     merge_t = min(build_threads, merge_cpus or build_threads)
     size = shard_bytes(i.bf_size, max(1, samples), getattr(i, "bitw", 0))
     for_merge = merge_partitions(size, merge_t, merge_limits.ram)
-    side = "build RAM"
     if for_merge > partitions and not merge_limits.hard_ram:
         logger.warning(
             f"  └── Merges of a full shard ({ByteCounter.auto(size, SizeFormat.BYTE)}) "
@@ -194,11 +213,69 @@ def resolve_partitions(
     if floor and partitions < floor:
         partitions = min(round_auto_partitions(floor), AUTO_MAX_PARTITIONS)
         side = "min_partitions"
+    # a ceiling on the partition file size ("max_partition_bytes"): a full
+    # shard of ``size`` bytes is split into files of size / P
+    max_bytes = parse_max_partition_bytes(extra.get("max_partition_bytes"))
+    by_size = size_partitions(size, max_bytes)
+    if by_size > partitions:
+        if by_size > AUTO_MAX_PARTITIONS:
+            logger.warning(
+                f"  └── A full shard ({ByteCounter.auto(size, SizeFormat.BYTE)}) needs "
+                f"{by_size} partitions to keep its files under max_partition_bytes: "
+                f"capped to {AUTO_MAX_PARTITIONS}"
+            )
+        partitions = min(by_size, AUTO_MAX_PARTITIONS)
+        side = "max_partition_bytes"
     logger.info(
         f"  └── Partitions: {partitions} (auto from the {side} limit, "
         f"k-mer ratio {i.kmer_ratio})"
     )
     return partitions
+
+
+def threads_partitions(
+    kmers: int, chunk: int, limits: str, safety_margin: float
+) -> int:
+    """Partition count of the ``"threads"`` policy: the largest power of 2,
+    at most the thread limit and ``AUTO_MAX_PARTITIONS``, whose kmtricks stages
+    still fit the open-file limit with every thread on a ``chunk``-sample
+    chunk. The merge stage opens ``min(T, P) * (chunk + 1)`` files, so this is
+    about ``T_max = files / (chunk + 1)``: wide chunks get few partitions, narrow
+    ones many. P threads then build the merge stage and merge the shard.
+    """
+    ram, files, threads, focus = _resolve_limits(limits, safety_margin)
+    p = min(AUTO_MAX_PARTITIONS, 1 << (max(threads, 1).bit_length() - 1))
+    while p > 1:
+        params = kmparams.kmtricks_params(
+            kmers=kmers,
+            memory=ram,
+            threads=threads,
+            samples=max(chunk, 1),
+            partitions=p,
+            focus=focus,
+        )
+        params.nb_open_files()
+        if isinstance(params.files, dict) and max(params.files.values()) <= files:
+            break
+        p //= 2
+    return p
+
+
+def size_partitions(size: int, max_bytes: int) -> int:
+    """Fewest partitions (a power of 2) keeping a partition file of a
+    ``size``-byte shard at most ``max_bytes``; 0 when not limited."""
+    if not max_bytes or size <= max_bytes:
+        return 0
+    return 1 << (math.ceil(size / max_bytes) - 1).bit_length()
+
+
+def parse_max_partition_bytes(value) -> int:
+    """``max_partition_bytes`` of the limits: bytes, or a size like '1TB'."""
+    if not value:
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value)
+    return int(ByteCounter.from_str(str(value)).byte_count)
 
 
 def budget_text(budget: int) -> str:

@@ -34,10 +34,14 @@ from pykmhelpers.pipeline.index_ops.report import publish_status, run_status
 from pykmhelpers.pipeline.index_ops.runner import PlanRunner
 from pykmhelpers.pipeline.index_ops.samples import SampleResolver
 from pykmhelpers.pipeline.index_ops.script import ScriptRecorder
+from pykmhelpers.pipeline.index_ops.merging import shard_bytes
 from pykmhelpers.pipeline.index_ops.sizing import (
     BuildParams,
+    parse_max_partition_bytes,
     resolve_build_params,
     round_auto_partitions,
+    size_partitions,
+    threads_partitions,
 )
 from pykmhelpers.pipeline.index_ops.sources import (
     IndexDefinitionSource,
@@ -233,6 +237,71 @@ class TestResolveBuildParams(unittest.TestCase):
                     make_definition(), 5, config, self.layout(max_samples=100000)
                 )
                 self.assertEqual(params.partitions, want)
+
+    def test_threads_policy_follows_the_open_files(self):
+        """"partition_policy": "threads": the largest power of 2 of partitions
+        whose stages keep every thread under the open files (P = T_max)."""
+        base = '"ram": 8000000000, "threads": 64, "partition_policy": "threads"'
+        got = {}
+        for files in (4096, 1024, 300):
+            config = make_config(
+                limits=f'{{{base}, "files": {files}}}',
+                publish_limits='{"ram": 100000000000, "threads": 64}',
+                chunk_budget=110,  # 100 samples per chunk at span 1, base 1.1
+            )
+            params = resolve_build_params(
+                make_definition(), 5, config, self.layout(max_samples=100000)
+            )
+            got[files] = params.partitions
+            with self.subTest(files=files):
+                self.assertEqual(params.partitions & (params.partitions - 1), 0)
+        # fewer open files, fewer partitions
+        self.assertGreaterEqual(got[4096], got[1024])
+        self.assertGreaterEqual(got[1024], got[300])
+        self.assertGreater(got[4096], 4)
+
+    def test_threads_partitions(self):
+        """Wide chunks get few partitions, narrow ones many."""
+        limits = '{"ram": 8000000000, "files": 256000, "threads": 144}'
+        wide = threads_partitions(10**7, 15288, limits, 1.0)
+        narrow = threads_partitions(10**7, 80, limits, 1.0)
+        self.assertEqual(wide, 16)
+        self.assertEqual(narrow, 128)
+
+    def test_unknown_partition_policy(self):
+        config = make_config(
+            limits='{"ram": 8000000000, "files": 4096, "threads": 4, '
+            '"partition_policy": "max"}',
+            publish_limits='{"ram": 100000000, "threads": 4}',
+        )
+        with self.assertRaises(ValueError):
+            resolve_build_params(
+                make_definition(), 5, config, self.layout(max_samples=100)
+            )
+
+    def test_max_partition_bytes(self):
+        """"max_partition_bytes" raises P until a partition file of a full
+        shard fits, never lowers it, and takes sizes like '1TB'."""
+        self.assertEqual(size_partitions(32 * 10**12, 10**12), 32)
+        self.assertEqual(size_partitions(9.8e12, 10**12), 16)
+        self.assertEqual(size_partitions(5 * 10**11, 10**12), 0)
+        self.assertEqual(size_partitions(10**12, 0), 0)
+        self.assertEqual(parse_max_partition_bytes("1TB"), 10**12)
+        self.assertEqual(parse_max_partition_bytes(4096), 4096)
+        definition = make_definition()
+        layout = self.layout(max_samples=100000)
+        size = shard_bytes(definition.bf_size, 100000)
+        for cap, want in ((-(-size // 64), 64), (size * 2, None)):
+            config = make_config(
+                limits='{"ram": 8000000000, "files": 4096, "threads": 4, '
+                f'"max_partition_bytes": {cap}}}',
+                publish_limits='{"ram": 100000000000, "threads": 4}',
+            )
+            params = resolve_build_params(definition, 5, config, layout)
+            with self.subTest(cap=cap):
+                if want:
+                    self.assertEqual(params.partitions, want)
+                self.assertLessEqual(size / params.partitions, max(cap, size))
 
     def test_merge_partitions_capped(self):
         config = make_config(
