@@ -4,7 +4,12 @@ import logging
 
 import click
 
-from pykmhelpers.cli.shared import auto_group_options, no_grouping_option
+from pykmhelpers.cli.shared import (
+    auto_group_options,
+    grouping_options,
+    no_grouping_option,
+    parse_shard_size,
+)
 from pykmhelpers.core.log import Log
 from pykmhelpers.core.utils import Toolbox
 from pykmhelpers.pipeline.span_profiler import SpanProfiler
@@ -63,6 +68,7 @@ logger = logging.getLogger(__name__)
 )
 @auto_group_options
 @no_grouping_option
+@grouping_options
 def profile(
     list_output,
     output_dir,
@@ -74,6 +80,8 @@ def profile(
     auto_group_min_gain,
     auto_group_single_max,
     no_grouping,
+    grouping,
+    storage_budget,
 ):
     """Analyse a JSONL sample index and output a Bloom-filter profile.
 
@@ -122,6 +130,8 @@ def profile(
             auto_group_min_gain=auto_group_min_gain,
             auto_group_single_max=auto_group_single_max,
             no_grouping=no_grouping,
+            grouping=grouping,
+            storage_budget=parse_shard_size(storage_budget),
         ).run()
         logger.info("SUCCESS ('profile')")
     except Exception as e:

@@ -445,16 +445,15 @@ class IndexComposer:
         Capped by ``shard_size`` bytes when set, else by the shard budget,
         then by ``shard_max_samples`` when set.
         """
-        if shard_size:
-            cap = max_samples_for(
-                span_manager.get_bf_size(span), shard_size, self.bitw or 0
-            )
-        else:
-            cap = budget_samples_for(span, span_base, self.shard_budget or 0)
-        limit = self.shard_max_samples or 0
-        if limit and (not cap or limit < cap):
-            return limit
-        return cap
+        return shard_samples_for(
+            span,
+            span_manager.get_bf_size(span),
+            span_base,
+            self.shard_budget or 0,
+            shard_size,
+            self.shard_max_samples or 0,
+            self.bitw or 0,
+        )
 
     def _shard_rule(self) -> str:
         """The shard rule, for logs."""
@@ -606,6 +605,27 @@ def max_samples_for(bf_size: int, shard_size: int, bitw: int = 0) -> int:
     if not shard_size or not bf_size:
         return 0
     return max(8, (8 * shard_size // (bf_size * max(bitw, 1))) // 8 * 8)
+
+
+def shard_samples_for(
+    span: int,
+    bf_size: int,
+    base: float,
+    shard_budget: int,
+    shard_size: int,
+    shard_max_samples: int,
+    bitw: int = 0,
+) -> int:
+    """Samples one shard of ``span`` holds, 0 meaning unlimited: capped by
+    ``shard_size`` bytes when set, else by ``shard_budget`` k-mers, then by
+    ``shard_max_samples`` when set (the rule of ``design``/``compose``)."""
+    if shard_size:
+        cap = max_samples_for(bf_size, shard_size, bitw)
+    else:
+        cap = budget_samples_for(span, base, shard_budget)
+    if shard_max_samples and (not cap or shard_max_samples < cap):
+        return shard_max_samples
+    return cap
 
 
 def budget_samples_for(span: int, base: float, budget: int) -> int:

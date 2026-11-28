@@ -2,6 +2,7 @@ import csv
 import math
 import os
 import sys
+from typing import Callable, Optional
 
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
@@ -12,6 +13,7 @@ from matplotlib.patches import Patch
 from pykmhelpers.core.bloom_filter import BloomFilterSpecs
 from pykmhelpers.core.byte import ByteCounter, SizeFormat
 from pykmhelpers.core.constants import (
+    KMINDEX_READ_SAMPLES,
     AUTO_GROUP_MAX,
     AUTO_GROUP_MIN_GAIN,
     AUTO_GROUP_SAMPLES,
@@ -262,7 +264,14 @@ class SpanAnalyzer:
                 return [j]
             return backtrack(k - 1, split[k][j]) + [j]
 
-        end_indices = backtrack(n_groups - 1, m - 1)
+        return self._groups_from_ends(backtrack(n_groups - 1, m - 1))
+
+    def _groups_from_ends(self, end_indices: list[int]):
+        """``(boundaries, group_spans, costs, sample_count)`` of the groups
+        ending at the span indices ``end_indices`` (the last one is the last
+        span)."""
+        spans = self.spans
+        n_groups = len(end_indices)
         boundaries = tuple(spans[end_indices[i]] for i in range(n_groups - 1))
 
         limits = [-math.inf] + list(boundaries) + [math.inf]
@@ -280,6 +289,82 @@ class SpanAnalyzer:
             )
 
         return boundaries, group_spans, costs, sample_count
+
+    def group_reads(self, span: int, samples: int, shard_cap: int) -> int:
+        """Reads per k-mer of one group: kmindex reads a sub-index in blocks of
+        ``KMINDEX_READ_SAMPLES`` samples, and the group is cut into shards of at
+        most ``shard_cap`` samples (0: one shard)."""
+        block = KMINDEX_READ_SAMPLES
+        if not samples:
+            return 0
+        if not shard_cap or shard_cap >= samples:
+            return math.ceil(samples / block)
+        full, rest = divmod(samples, shard_cap)
+        return full * math.ceil(shard_cap / block) + math.ceil(rest / block)
+
+    def pareto_front(
+        self, shard_cap: Optional[Callable[[int], int]] = None
+    ) -> list[tuple[int, int, int, list[int]]]:
+        """Every grouping of consecutive spans that no other beats on both
+        storage and query reads: ``[(storage, reads, groups, end_indices)]``,
+        storage ascending (reads descending).
+
+        Dynamic programming over consecutive spans, as ``compute_groups``, but
+        keeping for every prefix all its unbeaten (storage, reads) groupings
+        (Pareto exact grouping, R. Salles 2026). It is exact: a group's cost
+        depends only on its spans and costs add up, so a beaten prefix is never
+        part of an unbeaten grouping. ``shard_cap(span)`` gives the samples of
+        one shard of a group whose top span is ``span`` (0: unlimited); reads
+        are counted per shard (``group_reads``).
+        """
+        spans = self.spans
+        m = len(spans)
+        prefix = [0] * (m + 1)
+        for i, s in enumerate(spans):
+            prefix[i + 1] = prefix[i] + self.nc[s]
+        caps = [shard_cap(s) if shard_cap else 0 for s in spans]
+        # front[j]: unbeaten (storage, reads, groups, start, index in front[start])
+        # of the spans 0..j-1
+        front: list[list[tuple[int, int, int, int, int]]] = [[(0, 0, 0, -1, -1)]]
+        for j in range(1, m + 1):
+            top = spans[j - 1]
+            cand = []
+            for i in range(j):
+                count = prefix[j] - prefix[i]
+                size = BloomFilterSpecs(self.bf[top], count, 256).total_storage_size()
+                reads = self.group_reads(top, count, caps[j - 1])
+                for k, (st, rd, g, _, _) in enumerate(front[i]):
+                    cand.append((st + size, rd + reads, g + 1, i, k))
+            cand.sort(key=lambda c: (c[0], c[1], c[2]))
+            keep, best = [], math.inf
+            for c in cand:
+                if c[1] < best:
+                    keep.append(c)
+                    best = c[1]
+            front.append(keep)
+        out = []
+        for k, (st, rd, g, _, _) in enumerate(front[m]):
+            ends, j, idx = [], m, k
+            while j > 0:
+                _, _, _, i, prev = front[j][idx]
+                ends.append(j - 1)
+                j, idx = i, prev
+            out.append((st, rd, g, ends[::-1]))
+        return out
+
+    def pareto_groups(
+        self,
+        storage_budget: int,
+        shard_cap: Optional[Callable[[int], int]] = None,
+    ):
+        """The fastest grouping (fewest reads per k-mer, then the least
+        storage) that fits ``storage_budget`` bytes, as ``compute_groups``
+        returns it, plus its reads. Below the smallest possible storage: the
+        grouping of the least storage."""
+        front = self.pareto_front(shard_cap)
+        fits = [p for p in front if p[0] <= storage_budget] or front[:1]
+        storage, reads, _, ends = min(fits, key=lambda p: (p[1], p[0]))
+        return (*self._groups_from_ends(ends), reads)
 
     def _plot_groups(self, ax, boundaries, group_spans, costs, sample_count):
         COLORS = [plt.colormaps["tab10"](i) for i in range(10)]
@@ -340,7 +425,10 @@ class SpanAnalyzer:
             spine.set_edgecolor("#2a2d3a")
         ax.grid(True, color="#1e2130", linewidth=0.8, axis="y")
 
-    def plot(self, n_groups=None):
+    def plot(self, n_groups=None, groups=None):
+        """Write groups.png; with ``n_groups``, add the storage-balanced
+        grouping as profile ``<n>_groups``, or with ``groups`` (a
+        ``compute_groups``-shaped tuple), that grouping."""
         spans = self.spans
         # adj_costs = [(k, m, self.delta_adjacent(k, m)) for k, m in self.adj_pairs]
         cumul_points = [
@@ -358,10 +446,11 @@ class SpanAnalyzer:
         fig, ax = plt.subplots(1, 1, figsize=(12, 7))
         fig.patch.set_facecolor("#0f1117")
 
-        if n_groups is not None and n_groups > 0:
-            boundaries, group_spans, group_costs, sample_count = self.compute_groups(
-                n_groups
+        if groups is not None or (n_groups is not None and n_groups > 0):
+            boundaries, group_spans, group_costs, sample_count = (
+                groups[:4] if groups is not None else self.compute_groups(n_groups)
             )
+            n_groups = len(group_spans)
 
             self.add_profile(
                 f"{n_groups}_groups",

@@ -11,15 +11,22 @@ from pykmhelpers.cli.shared import (
     abundance_bits_option,
     auto_group_options,
     confirm,
+    grouping_options,
     kmer_ratio_option,
     no_copy_list_option,
     no_grouping_option,
     parse_max_samples,
     parse_shard_rule,
+    parse_shard_size,
     sharding_options,
 )
 from pykmhelpers.core.byte import ByteCounter
-from pykmhelpers.core.constants import AUTO_GROUP_SINGLE_MAX, DEFAULT_PAIR_REGEX
+from pykmhelpers.core.bloom_filter import SpanManager
+from pykmhelpers.core.constants import (
+    AUTO_GROUP_SINGLE_MAX,
+    DEFAULT_PAIR_REGEX,
+    SHARD_BUDGET,
+)
 from pykmhelpers.core.log import Log
 from pykmhelpers.core.utils import Toolbox
 from pykmhelpers.pipeline.composer import (
@@ -28,6 +35,7 @@ from pykmhelpers.pipeline.composer import (
     SESSION_FILE,
     IndexComposer,
     layout_path,
+    shard_samples_for,
 )
 from pykmhelpers.pipeline.sample_lister import SampleLister
 from pykmhelpers.pipeline.span_profiler import SpanProfiler
@@ -187,6 +195,7 @@ logger = logging.getLogger(__name__)
 @abundance_bits_option
 @auto_group_options(hidden=True)
 @no_grouping_option
+@grouping_options
 @click.option(
     "--redesign",
     is_flag=True,
@@ -228,6 +237,8 @@ def design(
     auto_group_min_gain,
     auto_group_single_max,
     no_grouping,
+    grouping,
+    storage_budget,
     redesign,
 ):
     """Scan a directory, profile k-mer spans, and compose index definition files.
@@ -268,6 +279,7 @@ def design(
     if no_grouping and n_groups:
         raise click.UsageError("--no-grouping and -g N both set the groups: use one")
     shard_budget, shard_size = parse_shard_rule(shard_budget, shard_budget_bytes)
+    max_samples = parse_max_samples(shard_max_samples)
     input_dir = input if os.path.isdir(input) else None
     input_list = input if os.path.isfile(input) else None
     input_is_jsonl = input_list is not None and input.lower().endswith(".jsonl")
@@ -368,6 +380,16 @@ def design(
                 auto_group_min_gain=auto_group_min_gain,
                 auto_group_single_max=single_max,
                 no_grouping=no_grouping,
+                grouping=grouping,
+                storage_budget=parse_shard_size(storage_budget),
+                shard_cap=_shard_cap(
+                    false_positive_rate,
+                    base,
+                    SHARD_BUDGET if shard_budget is None else shard_budget,
+                    shard_size,
+                    max_samples or 0,
+                    bitw or 0,
+                ),
             ).run()
             logger.info("SUCCESS ('profile')")
         except (FileNotFoundError, ValueError) as e:
@@ -388,7 +410,7 @@ def design(
             minim_size=minim_size,
             bitw=bitw,
             shard_budget=shard_budget,
-            shard_max_samples=parse_max_samples(shard_max_samples),
+            shard_max_samples=max_samples,
             # a list written by design is per session and never rewritten
             copy_list=input_is_jsonl and not no_copy_list,
             kmer_ratio=kmer_ratio,
@@ -405,3 +427,16 @@ def design(
         Log.handle_exception(logger, e, "FAILED ('compose')")
         raise click.ClickException("FAILED ('compose')")
         raise
+
+
+def _shard_cap(fp: float, base: float, budget: int, size: int, max_samples: int, bitw: int):
+    """``span -> samples`` of one shard under the shard rule of this design,
+    for the read count of the Pareto grouping."""
+    sm = SpanManager(p=fp, b=base)
+
+    def cap(span: int) -> int:
+        return shard_samples_for(
+            span, sm.get_bf_size(span), base, budget, size, max_samples, bitw
+        )
+
+    return cap

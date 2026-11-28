@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from typing import Callable, Optional
 
 import yaml
 
@@ -17,6 +18,10 @@ from pykmhelpers.core.constants import (
 from pykmhelpers.core.log import Log
 
 logger = logging.getLogger(__name__)
+
+
+# Grouping methods of `profile`/`design` (--grouping), the first is the default
+GROUPINGS = ("pareto", "balanced")
 
 
 class SpanProfiler:
@@ -43,6 +48,18 @@ class SpanProfiler:
                              most this many bytes (presence/absence); None or
                              0: no such size.
         no_grouping:         One group, no grouping strategy (``--no-grouping``).
+        grouping:            ``pareto`` (default): the fastest grouping, in query
+                             reads per k-mer, within ``storage_budget``
+                             (``SpanAnalyzer.pareto_groups``); ``balanced``: the
+                             ``n_groups`` storage-balanced groups of
+                             ``SpanAnalyzer.compute_groups``.
+        storage_budget:      With ``pareto``, the storage (bytes,
+                             presence/absence) the grouping may take. 0
+                             (default): that of the balanced grouping, so the
+                             Pareto grouping is never larger and never slower.
+        shard_cap:           ``span -> samples`` of one shard (0: unlimited),
+                             for the read count of ``pareto``; None: one shard
+                             per group.
     """
 
     def __init__(
@@ -57,6 +74,9 @@ class SpanProfiler:
         auto_group_min_gain: float = AUTO_GROUP_MIN_GAIN,
         auto_group_single_max: int | None = None,
         no_grouping: bool = False,
+        grouping: str = "pareto",
+        storage_budget: int = 0,
+        shard_cap: Optional[Callable[[int], int]] = None,
     ):
         if no_grouping and n_groups:
             raise ValueError("--no-grouping and -g N both set the groups: use one")
@@ -72,6 +92,11 @@ class SpanProfiler:
             "single_max": auto_group_single_max or None,
         }
         self.no_grouping = no_grouping
+        if grouping not in GROUPINGS:
+            raise ValueError(f"Unknown grouping '{grouping}': {', '.join(GROUPINGS)}")
+        self.grouping = grouping
+        self.storage_budget = storage_budget
+        self.shard_cap = shard_cap
 
     def run(self) -> None:
         with open(self.input_file) as f:
@@ -164,7 +189,30 @@ class SpanProfiler:
         else:
             n_groups = min(self.n_groups, len(spans))
 
-        sa.plot(n_groups=n_groups)
+        grouping_info = None
+        if self.grouping == "pareto" and not self.no_grouping and n_groups > 1:
+            balanced = sum(sa.compute_groups(n_groups)[2])
+            budget = self.storage_budget or balanced
+            groups = sa.pareto_groups(budget, self.shard_cap)
+            reads, storage = groups[4], sum(groups[2])
+            # Recorded in profile.yaml, so the grouping can be reproduced
+            grouping_info = {
+                "method": "pareto",
+                "storage_budget": budget,
+                "balanced_groups": n_groups,
+                "balanced_storage": balanced,
+                "groups": len(groups[1]),
+                "storage": storage,
+                "reads_per_kmer": reads,
+            }
+            logger.info(
+                f"Pareto grouping: {len(groups[1])} groups, {_size(storage)}, "
+                f"{reads} reads per k-mer (budget {_size(budget)}; "
+                f"{n_groups} balanced groups: {_size(balanced)})"
+            )
+            sa.plot(groups=groups)
+        else:
+            sa.plot(n_groups=n_groups)
 
         with open(os.path.join(self.output_dir, "profile.yaml"), "w") as f:
             yaml.dump(
@@ -176,6 +224,7 @@ class SpanProfiler:
                     "max_kmer_count": sm.max_kmer_count(baseline[-1]),
                     **({"auto_group": auto_group} if auto_group else {}),
                     **({"grouping": "none"} if self.no_grouping else {}),
+                    **({"grouping": grouping_info} if grouping_info else {}),
                     "default_profile": sa.default_profile or "baseline",
                     "profiles": sa.serialize_profiles(),
                 },

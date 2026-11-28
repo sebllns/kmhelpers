@@ -106,6 +106,10 @@ AUTO_GROUP_SINGLE_MAX = 4 * 10**9
 # most CHUNK_BUDGET / base**s (`plan`/`apply`/`build`), and a shard is built in
 # at most MAX_CHUNKS chunks
 SHARD_BUDGET = 2**43
+
+# kmindex 0.7 reads a sub-index in blocks of this many samples: a sub-index of
+# fewer samples costs a query as much as a full block (R. Salles, Nov 2026)
+KMINDEX_READ_SAMPLES = 2**20
 CHUNK_BUDGET = 2**37
 MAX_CHUNKS = 64
 

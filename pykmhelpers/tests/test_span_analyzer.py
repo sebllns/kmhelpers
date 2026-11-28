@@ -131,3 +131,125 @@ class TestProfilerGrouping(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestParetoGrouping(unittest.TestCase):
+    """Pareto exact grouping (after R. Salles): fewest reads within a storage
+    budget, exact against brute force."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.sm = SpanManager(p=0.25, b=1.1)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def analyzer(self, counts: dict[int, int]) -> SpanAnalyzer:
+        path = self.tmp / "baseline.csv"
+        with open(path, "w") as f:
+            f.write("span,bf_size,sample_count\n")
+            for span, count in sorted(counts.items()):
+                f.write(f"{span},{self.sm.get_bf_size(span)},{count}\n")
+        return SpanAnalyzer(str(path))
+
+    COUNTS = {100: 900, 110: 40, 120: 500, 130: 75, 140: 310, 150: 20, 160: 130}
+
+    @staticmethod
+    def cap(span: int) -> int:
+        return 64 if span < 130 else 16
+
+    def brute_force(self, sa):
+        """(storage, reads) of every grouping of consecutive spans."""
+        m = len(sa.spans)
+        for mask in range(1 << (m - 1)):
+            ends = [i for i in range(m - 1) if mask >> i & 1] + [m - 1]
+            _, groups, costs, counts = sa._groups_from_ends(ends)
+            reads = sum(
+                sa.group_reads(g[-1], n, self.cap(g[-1])) for g, n in zip(groups, counts)
+            )
+            yield sum(costs), reads
+
+    def test_front_is_exact(self):
+        sa = self.analyzer(self.COUNTS)
+        every = list(self.brute_force(sa))
+        front = sa.pareto_front(self.cap)
+        for storage, reads, _, _ in front:
+            self.assertIn((storage, reads), every)
+        for storage, reads in every:
+            # every grouping is beaten or matched by a front point
+            self.assertTrue(any(s <= storage and r <= reads for s, r, _, _ in front))
+
+    def test_fastest_within_the_budget(self):
+        sa = self.analyzer(self.COUNTS)
+        every = list(self.brute_force(sa))
+        for budget in sorted({s for s, _ in every}):
+            best = min(r for s, r in every if s <= budget)
+            got = sa.pareto_groups(budget, self.cap)
+            self.assertEqual(got[4], best)
+            self.assertLessEqual(sum(got[2]), budget)
+
+    def test_never_worse_than_balanced(self):
+        sa = self.analyzer(self.COUNTS)
+        for n in range(1, len(self.COUNTS) + 1):
+            _, groups, costs, counts = sa.compute_groups(n)
+            reads = sum(
+                sa.group_reads(g[-1], c, self.cap(g[-1])) for g, c in zip(groups, counts)
+            )
+            got = sa.pareto_groups(sum(costs), self.cap)
+            self.assertLessEqual(sum(got[2]), sum(costs))
+            self.assertLessEqual(got[4], reads)
+
+    def test_budget_below_the_least_storage(self):
+        sa = self.analyzer(self.COUNTS)
+        least = min(s for s, _ in self.brute_force(sa))
+        self.assertEqual(sum(sa.pareto_groups(0, self.cap)[2]), least)
+
+    def test_group_reads(self):
+        sa = self.analyzer(self.COUNTS)
+        block = 2**20
+        self.assertEqual(sa.group_reads(100, 0, 0), 0)
+        self.assertEqual(sa.group_reads(100, block, 0), 1)
+        self.assertEqual(sa.group_reads(100, block + 1, 0), 2)
+        # shards of 10 samples: each costs a full read
+        self.assertEqual(sa.group_reads(100, 25, 10), 3)
+        # shards wider than a read block
+        self.assertEqual(sa.group_reads(100, 3 * block, 2 * block), 3)
+
+
+class TestProfilerParetoGrouping(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def profile(self, **kwargs) -> dict:
+        samples = self.tmp / "samples.jsonl"
+        with open(samples, "w") as f:
+            f.write(json.dumps({"k": 25}) + "\n")
+            i = 0
+            for exp, n in ((5, 300), (6, 40), (7, 200), (8, 30), (9, 60)):
+                for _ in range(n):
+                    f.write(json.dumps({"name": f"s{i}", "kmer_count": 3 * 10**exp}) + "\n")
+                    i += 1
+        out = self.tmp / "out"
+        SpanProfiler(str(samples), str(out), n_groups=3, **kwargs).run()
+        return yaml.safe_load((out / "profile.yaml").read_text())
+
+    def test_pareto_is_the_default_and_recorded(self):
+        data = self.profile(shard_cap=lambda span: 16)
+        info = data["grouping"]
+        self.assertEqual(info["method"], "pareto")
+        self.assertEqual(info["balanced_groups"], 3)
+        self.assertLessEqual(info["storage"], info["storage_budget"])
+        name = data["default_profile"]
+        self.assertEqual(len(data["profiles"][name]["span_list"]), info["groups"])
+
+    def test_balanced_keeps_the_old_grouping(self):
+        data = self.profile(grouping="balanced")
+        self.assertNotIn("grouping", data)
+        self.assertEqual(data["default_profile"], "3_groups")
+
+    def test_unknown_grouping(self):
+        with self.assertRaises(ValueError):
+            SpanProfiler("x", "y", grouping="greedy")

@@ -503,6 +503,29 @@ _AUTO_GROUP_OPTIONS = [
     ),
 ]
 
+def grouping_options(f):
+    """Grouping method options of `profile` and `design`."""
+    f = click.option(
+        "--storage-budget",
+        "storage_budget",
+        default=None,
+        help="💾  With --grouping pareto: the storage the groups may take "
+        "(presence/absence, e.g. '520TB'). [default: that of the balanced "
+        "grouping of -g, so the Pareto grouping is never larger nor slower]",
+    )(f)
+    f = click.option(
+        "--grouping",
+        "grouping",
+        type=click.Choice(["pareto", "balanced"]),
+        default="pareto",
+        show_default=True,
+        help="⚙   pareto: the fastest grouping (fewest query reads per k-mer, "
+        "kmindex reading 2**20 samples at a time) within --storage-budget; "
+        "balanced: the -g groups of balanced storage (kmhelpers <= 0.8).",
+    )(f)
+    return f
+
+
 no_grouping_option = click.option(
     "--no-grouping",
     "--ngp",
