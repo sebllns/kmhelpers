@@ -6,10 +6,8 @@
 [![Anaconda](https://img.shields.io/conda/p/bioconda/kmindex?logo=anaconda&label=bioconda%7Cplatform&color=green)](https://anaconda.org/bioconda/kmhelpers)
 [![Tests](https://github.com/sebllns/kmhelpers/actions/workflows/tests.yml/badge.svg)](https://github.com/sebllns/kmhelpers/actions/workflows/tests.yml)
 
-[![status](https://joss.theoj.org/papers/0f3bbcbc0d635b10094e949d9c37ae3a/status.svg)](https://joss.theoj.org/papers/0f3bbcbc0d635b10094e949d9c37ae3a)
-[![JOSS](https://joss.theoj.org/papers/10.21105/joss.11287/status.svg)](https://doi.org/10.21105/joss.11287)
-[![DOI](https://zenodo.org/badge/1219077365.svg)](https://doi.org/10.5281/zenodo.23888768)
-
+[![DOI](https://joss.theoj.org/papers/10.21105/joss.11287/status.svg)](https://doi.org/10.21105/joss.11287)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23888768.svg)](https://doi.org/10.5281/zenodo.23888768)
 
 <img src="https://raw.githubusercontent.com/sebllns/kmhelpers/main/assets/kmhelpers-logo-v1.png" alt="kmhelpers logo" width="64" height="64">
 
