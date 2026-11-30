@@ -5,6 +5,8 @@ parameter on ``SpanManager``, the ``min_kmer_count``/``max_kmer_count`` helpers,
 the module-level matrix cost functions, and ``BloomFilterSpecs.matrix_size``.
 """
 
+import math
+
 import unittest
 
 from pykmhelpers.core.bloom_filter import (
@@ -13,50 +15,77 @@ from pykmhelpers.core.bloom_filter import (
     SpanManager,
     bf_max_kmers,
     bf_size_for_kmers,
+    f_value,
     kmindex_matrix_bit_count,
     kmindex_matrix_storage_cost,
 )
 
 # Golden bf_size values for the default SpanManager (p=0.25, b=2.0), spans 1-36.
 # These lock the current behaviour; regenerate only if the sizing formula changes.
+# Regenerated for the one-hash formula f = 1 / -ln(1 - p) (kmindex uses one hash).
 EXPECTED_BF_SIZES = {
     1: 16,
-    2: 24,
-    3: 48,
-    4: 96,
-    5: 184,
-    6: 376,
-    7: 744,
-    8: 1480,
-    9: 2960,
-    10: 5912,
-    11: 11824,
-    12: 23640,
-    13: 47280,
-    14: 94552,
-    15: 189096,
-    16: 378200,
-    17: 756392,
-    18: 1512776,
-    19: 3025552,
-    20: 6051104,
-    21: 12102208,
-    22: 24204408,
-    23: 48408816,
-    24: 96817632,
-    25: 193635256,
-    26: 387270504,
-    27: 774541008,
-    28: 1549082008,
-    29: 3098164016,
-    30: 6196328024,
-    31: 12392656040,
-    32: 24785312080,
-    33: 49570624152,
-    34: 99141248304,
-    35: 198282496600,
-    36: 396564993200,
+    2: 32,
+    3: 56,
+    4: 112,
+    5: 224,
+    6: 448,
+    7: 896,
+    8: 1784,
+    9: 3560,
+    10: 7120,
+    11: 14240,
+    12: 28480,
+    13: 56952,
+    14: 113904,
+    15: 227808,
+    16: 455616,
+    17: 911232,
+    18: 1822456,
+    19: 3644912,
+    20: 7289832,
+    21: 14579656,
+    22: 29159304,
+    23: 58318608,
+    24: 116637208,
+    25: 233274408,
+    26: 466548808,
+    27: 933097616,
+    28: 1866195232,
+    29: 3732390464,
+    30: 7464780928,
+    31: 14929561864,
+    32: 29859123720,
+    33: 59718247432,
+    34: 119436494864,
+    35: 238872989728,
+    36: 477745979448,
 }
+
+
+class TestOneHashFormula(unittest.TestCase):
+    """kmindex Bloom filters use one hash: sizes must give p for one hash."""
+
+    def test_one_hash_bits_per_element(self):
+        for p in (0.5, 0.25, 0.1, 0.01):
+            self.assertAlmostEqual(f_value(p), 1 / -math.log(1 - p), places=12)
+
+    def test_two_hashes_match_the_optimal_formula_at_p_025(self):
+        # optimal h = ln(2) m/n is about 2 at p = 0.25: both formulas meet there
+        self.assertAlmostEqual(
+            f_value(0.25, hash_count=2), -math.log(0.25) / math.log(2) ** 2, places=12
+        )
+
+    def test_fp_rate_of_a_full_span_is_at_most_p(self):
+        sm = SpanManager(p=0.25, b=1.05)
+        for span in (100, 245, 400, 550):
+            m, n = sm.get_bf_size(span), sm.max_kmer_count(span)
+            self.assertLessEqual(1 - math.exp(-n / m), 0.25)
+
+    def test_out_of_range(self):
+        for bad in (0, 1, -0.1):
+            with self.assertRaises(ValueError):
+                f_value(bad)
 
 
 class TestSpanManagerBfSize(unittest.TestCase):

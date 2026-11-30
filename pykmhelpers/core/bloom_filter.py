@@ -18,8 +18,28 @@ def kmindex_matrix_storage_cost(rows, cols):
     )
 
 
-def f_value(fp_rate):
-    return -math.log(fp_rate) / (math.log(2) ** 2)
+# kmtricks/kmindex Bloom filters use ONE hash function per k-mer (one row per k-mer,
+# read in one access; kmtricks `bloom_fp(m, n, k = 1)`).
+KMINDEX_HASH_COUNT: int = 1
+
+
+def f_value(fp_rate, hash_count=KMINDEX_HASH_COUNT):
+    """Bits per distinct element of a Bloom filter at ``fp_rate``, h = ``hash_count``.
+
+    From p = (1 - e^(-h n / m))^h: m / n = -h / ln(1 - p^(1/h)). With one hash
+    (kmindex) this is 1 / -ln(1 - p), e.g. 3.476 bits at p = 0.25. The usual
+    -ln(p) / ln(2)^2 (2.885 bits at p = 0.25) holds only for the optimal hash count
+    h = ln(2) m / n and underestimates the size kmindex needs.
+    """
+    if not 0 < fp_rate < 1:
+        raise ValueError(
+            f"Constraint must be respected: 0 < fp_rate < 1 (got {fp_rate})"
+        )
+    if hash_count < 1:
+        raise ValueError(
+            f"Constraint must be respected: hash_count >= 1 (got {hash_count})"
+        )
+    return -hash_count / math.log(1.0 - fp_rate ** (1.0 / hash_count))
 
 
 def bf_max_kmers(bf_size, fp_rate):
