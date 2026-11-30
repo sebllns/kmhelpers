@@ -6,7 +6,8 @@
 [![Anaconda](https://img.shields.io/conda/p/bioconda/kmindex?logo=anaconda&label=bioconda%7Cplatform&color=green)](https://anaconda.org/bioconda/kmhelpers)
 [![Tests](https://github.com/sebllns/kmhelpers/actions/workflows/tests.yml/badge.svg)](https://github.com/sebllns/kmhelpers/actions/workflows/tests.yml)
 
-[![DOI](https://joss.theoj.org/papers/10.21105/joss.11287/status.svg)](https://doi.org/10.21105/joss.11287)
+[![status](https://joss.theoj.org/papers/0f3bbcbc0d635b10094e949d9c37ae3a/status.svg)](https://joss.theoj.org/papers/0f3bbcbc0d635b10094e949d9c37ae3a)
+[![JOSS](https://joss.theoj.org/papers/10.21105/joss.11287/status.svg)](https://doi.org/10.21105/joss.11287)
 [![DOI](https://zenodo.org/badge/1219077365.svg)](https://doi.org/10.5281/zenodo.23888768)
 
 
@@ -72,6 +73,8 @@ The [E. coli tutorial](https://sebllns.github.io/kmhelpers/latest/tutorials/ecol
 If you use kmhelpers, please cite:
 
 > Bellenous S., Jaron K. S., Peterlongo P. *kmhelpers: A Python toolkit for automated management of genomic indexes*. Journal of Open Source Software, 11(127), 11287, https://doi.org/10.21105/joss.11287
+
+
 
 ## Disclaimer
 
