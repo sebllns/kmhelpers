@@ -5,13 +5,13 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from pykmhelpers.core.bloom_filter import bf_max_kmers
-from pykmhelpers.core.byte import ByteCounter, SizeFormat
 from pykmhelpers.core.build_params import (
     _resolve_limits,
     auto_params,
     params_for_partitions,
     ram_chunk,
 )
+from pykmhelpers.core.byte import ByteCounter, SizeFormat
 from pykmhelpers.pipeline.composer import budget_samples_for
 from pykmhelpers.pipeline.index_db import IndexDefinition
 from pykmhelpers.pipeline.index_ops.layout import LayoutStore
@@ -133,7 +133,9 @@ def resolve_partitions(
     """
     published = layout.shard_partition_count(shard) if shard else None
     if published:
-        logger.info(f"  └── Partitions: {clamp_partitions(published)} (published shard)")
+        logger.info(
+            f"  └── Partitions: {clamp_partitions(published)} (published shard)"
+        )
         return clamp_partitions(published)
 
     fixed = i.partition_count or layout.partition_count(i.span)
@@ -293,7 +295,7 @@ def chunk_bound(
     max_chunk_samples: Optional[int],
     partitions: int,
 ) -> str:
-    """What bounds a kmtricks chunk of ``i`` at ``chunk_size`` samples, for the
+    """What bounds a kmtricks chunk of shard ``i`` at ``chunk_size`` samples, for the
     splitting message (``_chunk_size``): the chunk budget, the ``--max-chunks``
     cap raising the chunk, or the merge stage, which holds
     ``min(threads, partitions) * (samples + 1)`` open files and
@@ -303,12 +305,17 @@ def chunk_bound(
             f"the chunk budget allows at span {i.span} "
             f"({budget_text(config.chunk_budget)} k-mers, --chunk-budget)"
         )
-    ram, files, threads, _ = _resolve_limits(config.limits or "{}", config.safety_margin)
+    ram, files, threads, _ = _resolve_limits(
+        config.limits or "{}", config.safety_margin
+    )
     tasks = max(1, min(threads, partitions))
     by_files = files // tasks - 1
     by_ram = ram_chunk(ram, tasks)
-    if config.max_chunks and chunk_size == math.ceil(sample_count / config.max_chunks) \
-            and chunk_size > min(by_files, by_ram):
+    if (
+        config.max_chunks
+        and chunk_size == math.ceil(sample_count / config.max_chunks)
+        and chunk_size > min(by_files, by_ram)
+    ):
         return f"--max-chunks {config.max_chunks} asks for"
     if chunk_size == by_ram and by_ram < by_files:
         return (
