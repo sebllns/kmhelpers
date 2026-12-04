@@ -84,6 +84,15 @@ class TestRunMonitored(unittest.TestCase):
         self.assertEqual(r.exit_code, 2, r.output)
         self.assertEqual(json.loads(out.read_text())["exit_code"], 2)
 
+    def test_cli_disk_interval_from_env(self):
+        out = self.tmp / "env.json"
+        r = CliRunner().invoke(
+            cli, ["manage", "monitor", "--out", str(out), "--", sys.executable, "-c", "pass"],
+            env={"KMHELPERS_MONITOR_DISK_INTERVAL": "300"},
+        )
+        self.assertEqual(r.exit_code, 0, r.output)
+        self.assertEqual(json.loads(out.read_text())["disk_interval_s"], 300.0)
+
 
 if __name__ == "__main__":
     unittest.main()
