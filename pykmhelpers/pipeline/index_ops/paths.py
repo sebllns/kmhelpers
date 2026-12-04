@@ -100,6 +100,10 @@ class BuildPaths:
         (``kmhelpers manage monitor``)."""
         return os.path.join(self.task_logs(task_dir), f"{name}.monitor.json")
 
+    def kmtricks_log(self, task_dir: str, run: str) -> str:
+        """Output of ``kmtricks pipeline`` for the run ``run`` (step times)."""
+        return os.path.join(self.task_logs(task_dir), f"{run}.kmtricks.log")
+
     def shard_stats(self, task_dir: str) -> str:
         """Stats of the shard of one task, every session it was built in."""
         return os.path.join(self.task_logs(task_dir), STATS_FILE)

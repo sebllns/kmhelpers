@@ -27,6 +27,7 @@ from pykmhelpers.core.kmindex_layout import load_options_file
 from pykmhelpers.core.monitor import load_monitor
 from pykmhelpers.pipeline.index_ops.paths import STATS_FILE
 from pykmhelpers.pipeline.index_ops.report import dir_bytes
+from pykmhelpers.pipeline.index_ops.run_log import read_kmtricks_steps
 from pykmhelpers.pipeline.index_ops.status import _atomic_write
 
 logger = logging.getLogger(__name__)
@@ -131,14 +132,38 @@ def write_run_stats(run_dir: str, out: str, fpr: bool = False) -> dict:
     monitor = load_monitor(monitor_path(out))
     if monitor:
         stats["monitor"] = monitor
+    steps = read_kmtricks_steps(kmtricks_log_path(out))
+    if steps:
+        stats["steps"] = steps
     _atomic_write(out, json.dumps(stats) + "\n")
     return stats
 
 
+def _run_base(run_stats_file: str) -> str:
+    suffix = ".stats.json"
+    if run_stats_file.endswith(suffix):
+        return run_stats_file[: -len(suffix)]
+    return run_stats_file
+
+
 def monitor_path(run_stats_file: str) -> str:
     """Monitor file of a run, next to its stats (``paths.monitor_stats``)."""
-    base = run_stats_file[: -len(".stats.json")] if run_stats_file.endswith(".stats.json") else run_stats_file
-    return f"{base}.monitor.json"
+    return f"{_run_base(run_stats_file)}.monitor.json"
+
+
+def kmtricks_log_path(run_stats_file: str) -> str:
+    """kmtricks output of a run, next to its stats (``paths.kmtricks_log``)."""
+    return f"{_run_base(run_stats_file)}.kmtricks.log"
+
+
+def _steps(entries: list[dict]) -> dict:
+    """Sum of each kmtricks step time over the runs that have ``steps``."""
+    total: dict = {}
+    for e in entries:
+        for k, v in (e.get("steps") or {}).items():
+            if k.endswith("_s") and isinstance(v, (int, float)):
+                total[k] = round(total.get(k, 0) + v, 1)
+    return total
 
 
 def _monitored(entries: list[dict]) -> dict:
@@ -179,6 +204,9 @@ def _summary(sessions: dict, fpr: dict[str, float], samples: int, shard_bytes: i
         "disk_size": _size(shard_bytes),
     }
     builds = _monitored(chunks)
+    steps = _steps(chunks)
+    if steps:
+        builds["steps"] = steps
     if builds:
         summary["builds"] = builds
     merges = _monitored([{"monitor": m} for p in publishes for m in (p.get("merges") or {}).values()])

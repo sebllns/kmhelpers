@@ -122,6 +122,21 @@ class TestMonitorFolding(unittest.TestCase):
         self.assertEqual(summary["merges"]["peak_rss_kb"], 5000)
         self.assertIn("a", data["sessions"]["initial"]["publish"]["merges"])
 
+    def test_steps_are_read_and_summed(self):
+        run = fake_run(self.tmp / "runs" / "a_chunk0", ["S1"], [[0.01]])
+        (self.logs / "a_chunk0.kmtricks.log").write_text(
+            "Compute SuperK   [====] [00m:10s]\nCount partitions [====] [00m:12s]\n"
+            "Merge partitions [====] [00m:05s] Done in 30s - Peak RSS -> 10 MB\n"
+        )
+        out = str(self.logs / "a_chunk0.stats.json")
+        stats = write_run_stats(run, out)
+        self.assertEqual(stats["steps"]["count_s"], 12)
+        self.assertEqual(stats["steps"]["repart_s"], 13)
+        other = self.logs / "a_chunk1.stats.json"
+        other.write_text(json.dumps({"run": "a_chunk1", "samples": 1, "steps": {"count_s": 8}}))
+        data = write_shard_stats(str(self.logs / "stats.yaml"), "a", "initial", [out, str(other)], 1, str(self.shard))
+        self.assertEqual(data["summary"]["builds"]["steps"]["count_s"], 20)
+
 
 class TestShardStats(unittest.TestCase):
     def setUp(self):

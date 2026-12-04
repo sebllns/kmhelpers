@@ -41,11 +41,14 @@ def _fof_names(path: str) -> str:
     return f"awk -F: '{{gsub(/[ \\t]/, \"\", $1); if ($1 != \"\") print $1}}' {_q(path)} | sort"
 
 
-def _monitor_prefix(out: str, watch: str, label: str) -> str:
-    """``kmhelpers manage monitor`` prefix recording the resources of the command after it."""
-    return shlex.join(
-        ["kmhelpers", "manage", "monitor", "--out", out, "--watch", watch, "--label", label, "--"]
-    )
+def _monitor_prefix(out: str, watch: str, label: str, log: Optional[str] = None) -> str:
+    """``kmhelpers manage monitor`` prefix recording the resources of the command
+    after it; with ``log``, a copy of its output too."""
+    cmd = ["kmhelpers", "manage", "monitor", "--out", out, "--watch", watch]
+    cmd += ["--label", label]
+    if log:
+        cmd += ["--log", log]
+    return shlex.join(cmd + ["--"])
 
 
 def _run_complete_cmd(run_dir: str, partitions: int) -> str:
@@ -325,7 +328,10 @@ class IndexExecutor:
         )
         if result and "command" in result:
             monitor = _monitor_prefix(
-                self._paths.monitor_stats(self.task_dir, name), run_dir, f"build:{name}"
+                self._paths.monitor_stats(self.task_dir, name),
+                run_dir,
+                f"build:{name}",
+                self._paths.kmtricks_log(self.task_dir, name),
             )
             self._script.add(f"{monitor} {result['command']}", f"build {name}")
         self._script.add(finish, f"stats {name}")

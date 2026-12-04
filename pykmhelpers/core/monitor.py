@@ -89,8 +89,12 @@ def run_monitored(
     disk_interval: float = 60.0,
     timeline: Optional[str] = None,
     label: str = "",
+    log: Optional[str] = None,
 ) -> int:
-    """Run ``cmd``, write its resources to ``out`` (JSON), return its exit code."""
+    """Run ``cmd``, write its resources to ``out`` (JSON), return its exit code.
+
+    With ``log``, the stdout and stderr of ``cmd`` are also copied to ``log``.
+    """
     sample = os.path.isdir(PROC)
     peak = {"rss": 0, "fds": 0, "bytes": 0, "inodes": 0}
     last = [0, 0]
@@ -99,7 +103,9 @@ def run_monitored(
     if tl:
         tl.write("epoch\trss_tree_kb\topen_files\tdisk_bytes\tdisk_inodes\n")
     start, t0 = datetime.now(), time.monotonic()
-    proc = subprocess.Popen(list(cmd))
+    pipe = subprocess.PIPE if log else None
+    proc = subprocess.Popen(list(cmd), stdout=pipe, stderr=pipe)
+    tees = _tee(proc, log) if log else []
     previous = {s: signal.signal(s, lambda n, f: proc.send_signal(n)) for s in (signal.SIGTERM, signal.SIGINT)}
 
     def sampler() -> None:
@@ -124,6 +130,8 @@ def run_monitored(
     th = threading.Thread(target=sampler, daemon=True)
     th.start()
     try:
+        for t in tees:
+            t.join()
         _, status, ru = os.wait4(proc.pid, 0)
     finally:
         stop.set()
@@ -166,6 +174,32 @@ def run_monitored(
         f.write("\n")
     os.replace(tmp, out)
     return code
+
+
+def _tee(proc: subprocess.Popen, log: str) -> list[threading.Thread]:
+    """Copy the stdout and stderr pipes of ``proc`` to fds 1 and 2 and to ``log``."""
+    os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
+    sink = open(log, "wb")
+    lock = threading.Lock()
+    open_pipes = [2]
+
+    def copy(src, fd: int) -> None:
+        while chunk := os.read(src.fileno(), 65536):
+            os.write(fd, chunk)
+            with lock:
+                sink.write(chunk)
+        with lock:
+            open_pipes[0] -= 1
+            if not open_pipes[0]:
+                sink.close()
+
+    threads = [
+        threading.Thread(target=copy, args=(proc.stdout, 1), daemon=True),
+        threading.Thread(target=copy, args=(proc.stderr, 2), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+    return threads
 
 
 MONITOR_FIELDS = (
