@@ -919,15 +919,24 @@ def registry_move(source, destination, missing_ok):
 @click.option("--out", required=True, type=click.Path(dir_okay=False), help="JSON of the resources")
 @click.option("--watch", multiple=True, type=click.Path(file_okay=False), help="Directory whose storage peak is sampled")
 @click.option("--interval", default=5.0, show_default=True, help="Seconds between RSS and open-file samples")
-@click.option("--disk-interval", default=60.0, show_default=True, help="Seconds between storage samples")
+@click.option(
+    "--disk-interval",
+    default=60.0,
+    show_default=True,
+    envvar="KMHELPERS_MONITOR_DISK_INTERVAL",
+    help="Seconds between storage samples (env KMHELPERS_MONITOR_DISK_INTERVAL)",
+)
 @click.option("--timeline", type=click.Path(dir_okay=False), help="TSV of every sample")
 @click.option("--label", default="", help="Name recorded in OUT")
+@click.option("--log", type=click.Path(dir_okay=False), help="Copy of the output of COMMAND")
 @click.argument("command", nargs=-1, required=True, type=click.UNPROCESSED)
-def registry_monitor(out, watch, interval, disk_interval, timeline, label, command):
+def registry_monitor(out, watch, interval, disk_interval, timeline, label, log, command):
     """Run COMMAND and write its wall and CPU time, peak RAM, open files and storage to OUT."""
     from pykmhelpers.core.monitor import run_monitored
 
-    sys.exit(run_monitored(command, out, watch, interval, disk_interval, timeline, label))
+    sys.exit(
+        run_monitored(command, out, watch, interval, disk_interval, timeline, label, log)
+    )
 
 
 # Internal: written by the chunk scripts of plan/apply/build

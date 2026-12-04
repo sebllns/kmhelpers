@@ -61,6 +61,17 @@ class TestRunMonitored(unittest.TestCase):
         self.assertEqual(set(m), set(MONITOR_FIELDS))
         self.assertIsNone(load_monitor(str(self.tmp / "none.json")))
 
+    def test_log_copies_output(self):
+        out, log = str(self.tmp / "m.json"), str(self.tmp / "o" / "out.log")
+        code = run_monitored(
+            [sys.executable, "-c", "import sys; print('to out'); print('to err', file=sys.stderr); sys.exit(4)"],
+            out, interval=0.1, log=log,
+        )
+        self.assertEqual(code, 4)
+        text = Path(log).read_text()
+        self.assertIn("to out", text)
+        self.assertIn("to err", text)
+
     def test_disk_usage_missing_dir(self):
         self.assertEqual(disk_usage([str(self.tmp / "missing")]), (0, 0))
 
@@ -72,6 +83,15 @@ class TestRunMonitored(unittest.TestCase):
         )
         self.assertEqual(r.exit_code, 2, r.output)
         self.assertEqual(json.loads(out.read_text())["exit_code"], 2)
+
+    def test_cli_disk_interval_from_env(self):
+        out = self.tmp / "env.json"
+        r = CliRunner().invoke(
+            cli, ["manage", "monitor", "--out", str(out), "--", sys.executable, "-c", "pass"],
+            env={"KMHELPERS_MONITOR_DISK_INTERVAL": "300"},
+        )
+        self.assertEqual(r.exit_code, 0, r.output)
+        self.assertEqual(json.loads(out.read_text())["disk_interval_s"], 300.0)
 
 
 if __name__ == "__main__":

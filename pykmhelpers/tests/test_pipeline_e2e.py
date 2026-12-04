@@ -975,6 +975,7 @@ class TestChunkedBuild(PipelineE2EBase):
             # stats, then superkmers removed: after a build and for a reused run
             self.assertEqual(chunk.read_text().count("manage run-stats"), 2)
             self.assertEqual(chunk.read_text().count("manage monitor"), 1)
+            self.assertIn(".kmtricks.log", chunk.read_text())
             self.assertEqual("--fpr" in chunk.read_text(), fpr)
             self.assertEqual(chunk.read_text().count("/superkmers"), 2)
 

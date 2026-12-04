@@ -77,6 +77,8 @@ All notable changes to this project will be documented in this file.
 - **`max_partition_bytes`** in `--limits` and the cluster file: raises the auto partition count until a partition file of a full shard fits (bytes or a size like `"1TB"`), at most 256
 - **`min_partitions`** in `--limits` and the cluster file `limits:`: a floor on the auto partition count (never lowers it, rounded up to a power of 2, at most 256)
 - **Build and merge resources** (`kmhelpers manage monitor`): chunk scripts run `kmtricks pipeline` and publish scripts every `kmindex merge` step under a monitor writing wall and CPU time, peak RSS, peak open files and peak storage (`logs/<shard>/<run>.monitor.json`, `merge_<step>.monitor.json`); `run-stats` adds them as `monitor`, `shard-stats` sums and peaks them in `summary.builds` and `summary.merges`
+- **kmtricks step times**: the build monitor copies the output of `kmtricks pipeline` to `logs/<shard>/<run>.kmtricks.log` (`manage monitor --log`); `run-stats` reads from it `steps` (configuration, SuperK, Count and Merge progress bars, total, derived repartition; SuperK and Count overlap), `shard-stats` sums them in `summary.builds.steps`
+- `manage monitor --disk-interval` can be set for every generated script with the env `KMHELPERS_MONITOR_DISK_INTERVAL` (seconds between storage samples, 60 by default)
 - **Open-files limit** (as in 0.7.4): also raised for kmtricks and in the scripts of `BUILD_DIR/assets/SESSION/`
 - Confirmation prompts are asked only on a terminal in the foreground; otherwise they refuse with a hint to pass `-Y`
 - The command duration (`Done in ...`) is printed to stderr, so stdout carries only the command's output
