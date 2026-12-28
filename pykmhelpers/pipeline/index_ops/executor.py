@@ -39,7 +39,7 @@ def _q(path: str) -> str:
 
 def _fof_names(path: str) -> str:
     """Shell command printing the sorted sample names of the fof ``path``."""
-    return f"awk -F: '{{gsub(/[ \\t]/, \"\", $1); if ($1 != \"\") print $1}}' {_q(path)} | sort"
+    return f'awk -F: \'{{gsub(/[ \\t]/, "", $1); if ($1 != "") print $1}}\' {_q(path)} | sort'
 
 
 def _monitor_prefix(out: str, watch: str, label: str, log: Optional[str] = None) -> str:
@@ -285,15 +285,20 @@ class IndexExecutor:
         """
         run_dir = self._paths.run(name)
         fof_path = os.path.join(self._paths.task(self.task_dir), f"{name}.fof")
-        self.run_details[name] = {"samples": fof.get_sample_count(), "action": "planned"}
+        self.run_details[name] = {
+            "samples": fof.get_sample_count(),
+            "action": "planned",
+        }
 
         self._script.select(f"{self.task_dir}/{name}")
-        target_fof = os.path.join(self._paths.shard(self._target or name), "kmtricks.fof")
+        target_fof = os.path.join(
+            self._paths.shard(self._target or name), "kmtricks.fof"
+        )
         self._script.add(
-            f"if [ -f {_q(target_fof)} ] && [ -z \"$(comm -23 "
-            f"<({_fof_names(fof_path)}) <({_fof_names(target_fof)}))\" ]; then "
+            f'if [ -f {_q(target_fof)} ] && [ -z "$(comm -23 '
+            f'<({_fof_names(fof_path)}) <({_fof_names(target_fof)}))" ]; then '
             "echo 'samples already published: skip'; exit 0; fi",
-            f"check {name}",
+            f" check for published samples of {name}",
         )
         # stats are measured before the superkmers go; failing stats fail nothing
         superkmers = _q(os.path.join(run_dir, "superkmers"))
@@ -304,7 +309,7 @@ class IndexExecutor:
         self._script.add(
             f"if {_run_complete_cmd(run_dir, params.partitions)}; then "
             f"echo 'complete run: skip'; {finish}; exit 0; fi",
-            f"reuse {name}",
+            f"check for a complete run of {name}",
         )
         # kmtricks needs the parent of its run directory, not the run itself
         self._script.add(
@@ -464,8 +469,13 @@ class IndexExecutor:
                 f"rm -rf {_q(registry)}",
                 f"mkdir -p {_q(paths.merges(target))}",
                 self._kmindex(
-                    "register", "--global-index", registry,
-                    "--name", target, "--index-path", folder,
+                    "register",
+                    "--global-index",
+                    registry,
+                    "--name",
+                    target,
+                    "--index-path",
+                    folder,
                 ),
                 shlex.join(
                     ["kmhelpers", "manage", "-r", registry, "check", "--shard", target]
@@ -568,7 +578,9 @@ class IndexExecutor:
         paths = self._paths
         partitions = params.partitions
         limits, merge_cpus = merge_resources(self._config)
-        threads = merge_threads(min(params.threads, merge_cpus or params.threads), partitions)
+        threads = merge_threads(
+            min(params.threads, merge_cpus or params.threads), partitions
+        )
         # fewer threads in a step only loosen the mmaps and open-files bounds of k
         k, binding = max_inputs(limits, partitions, params.minim_size, threads)
         if len(inputs) > k:
@@ -605,16 +617,31 @@ class IndexExecutor:
             sizes = [samples[n] for n in step.inputs]
             bw = max(i.bitw, 1)
             fp = footprint(
-                sizes, len(sizes), partitions, params.minim_size, i.bf_size, threads, bw=bw
+                sizes,
+                len(sizes),
+                partitions,
+                params.minim_size,
+                i.bf_size,
+                threads,
+                bw=bw,
             )
             step_threads = fit_threads(
-                fp["inputs"], fp["anon"], partitions, threads, limits.ram,
+                fp["inputs"],
+                fp["anon"],
+                partitions,
+                threads,
+                limits.ram,
                 soft=not limits.hard_ram,
             )
             if step_threads < threads:
                 fp = footprint(
-                    sizes, len(sizes), partitions, params.minim_size, i.bf_size,
-                    step_threads, bw=bw,
+                    sizes,
+                    len(sizes),
+                    partitions,
+                    params.minim_size,
+                    i.bf_size,
+                    step_threads,
+                    bw=bw,
                 )
             step_details.append(
                 {
